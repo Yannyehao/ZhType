@@ -1,0 +1,21 @@
+[project]
+name = "zhtype"
+version = "0.1.0"
+description = "Type Chinese, get English. Local LLM desktop translation input tool."
+requires-python = ">=3.10"
+dependencies = [
+    "pynput>=1.7.7",
+    "httpx>=0.27.0",
+    "pydantic>=2.6.0",
+    "tomli>=2.0.1; python_version < '3.11'",
+]
+
+[project.scripts]
+zhtype = "zhtype.main:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["zhtype*"]

@@ -1,0 +1,17 @@
+[ollama]
+host = "http://localhost:11434"
+model = "qwen3:14b"
+timeout_seconds = 5.0
+
+[trigger]
+sentence_endings = ["。", "？", "！", "?", "!", ".", "\n"]
+also_trigger_on_comma = false
+max_buffer_chars = 200
+min_buffer_chars = 2
+
+[hotkey]
+toggle = "<ctrl>+<alt>+z"
+
+[injection]
+backspace_delay_ms = 2
+type_delay_ms = 5
