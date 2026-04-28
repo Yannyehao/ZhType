@@ -5,6 +5,38 @@
 
 ---
 
+## 2026-04-27 / 模型 bench + 切换到 qwen2.5:7b / 实机延迟与 bench 不一致 / 下次调查 ollama keep_alive / KV cache
+
+**做了什么**
+- `feature/model-bench` 分支：写 `tests/bench_models.py`，对比 5 个候选模型 × 4 个场景（代码/邮件/聊天/文档）
+- 拉了 4 个新模型（qwen3:4b、qwen3:1.7b、qwen2.5:7b、qwen2.5:3b），合计 ~11GB
+- Bench 结果（warm 平均延迟 / 质量）：
+  - qwen2.5:7b → 230ms，4 场景质量追平 14b → **选定**
+  - qwen2.5:3b → 172ms，质量略降
+  - qwen3:1.7b → 155ms，chat 翻译翻车（"Today is too tired"）
+  - qwen3:14b → 321ms，质量天花板
+  - qwen3:4b → **完全坏掉**：think:false 不响应，输出 reasoning 过程
+- 切换 `config.toml` 默认 model 到 qwen2.5:7b；timeout 5s → 10s（给冷启动留余量）
+- 合并 main，删除 feature 分支
+
+**遇到问题（重要的认知更新）**
+- **bench 延迟和实机延迟差 10x**：bench 里 qwen2.5:7b 230ms / qwen3:14b 321ms，但记事本实机两个都是 ~2.5s。所以**模型切换在生产环境几乎没改善**——同一句话 14b vs 7b 都是 2.5s 上下
+- 怀疑：Ollama `keep_alive`（默认 5 分钟）只保模型权重在 VRAM，但请求间 20s+ 间隔后 KV cache（prefix/prompt cache）被清空，每次都重新 prefill 整个 prompt
+- bench 是连续调用（每次间隔几秒），KV cache 一直热；实机是用户间断性输入，间隔常 20-30s
+
+**反思**：模型选型只看 bench 是片面的，必须用真实场景测。但即便如此，从 qwen3:14b → qwen2.5:7b 仍然有意义：
+- 启动冷加载从 ~5.5s → ~4.5s
+- VRAM 占用 9GB → 5GB，给视频翻译项目腾空间
+- 量级相同的延迟下，7b 加未来的优化（保活/流式）有更高上限
+
+**下次从哪开始**
+1. **调查实机延迟瓶颈**：写小脚本测试 ollama 不同 `keep_alive` 设置 + KV cache 命中情况；试试 `/api/chat` 端点的会话保持是否有差别
+2. 优化方案 B（如果 keep_alive 不能解决）：startup 启动一个保活线程，每 30s 发空 ping，让 KV cache 不失效
+3. 完成 Phase 0 剩余验证：Chrome / Word / VS Code 端到端
+4. PLAN.md 修正 <200ms 目标
+
+---
+
 ## 2026-04-27 / Phase 0 端到端跑通（记事本中→英替换）/ pynput + IME 三连坑 / 下次决策延迟优化方向
 
 **做了什么**
