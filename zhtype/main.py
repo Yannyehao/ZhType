@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import ctypes
 import ctypes.wintypes as wt
 import logging
@@ -201,7 +202,18 @@ def _load_config() -> dict:
         return tomllib.load(f)
 
 
-def main() -> int:
+def _parse_args(argv: list[str]) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog="zhtype", description="ZhType — type Chinese, get English/French.")
+    p.add_argument(
+        "--no-tray",
+        action="store_true",
+        help="Run without the system tray icon (debug / headless mode).",
+    )
+    return p.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(sys.argv[1:] if argv is None else argv)
     _setup_logging()
     log = logging.getLogger("zhtype")
     cfg = _load_config()
@@ -309,7 +321,11 @@ def main() -> int:
                     "split: prefix=%d, segment=%d, suffix=%d (seg head=%r)",
                     len(prefix), len(segment), len(suffix), segment[:40],
                 )
-                result = translator.translate(segment, prefix_context=prefix or None)
+                result = translator.translate(
+                    segment,
+                    prefix_context=prefix or None,
+                    target_lang=state.target_lang,
+                )
                 if not result.ok:
                     log.warning("translation failed (%s) — leaving original", result.error)
                     _deselect()
@@ -350,10 +366,17 @@ def main() -> int:
         log.info("toggled %s", "ON" if enabled else "OFF")
 
     stop_event = threading.Event()
+    # Set lazily in tray mode so the quit hotkey can stop the icon loop.
+    icon_holder: list = []
 
     def on_quit() -> None:
         log.info("quit hotkey pressed, shutting down")
         stop_event.set()
+        if icon_holder:
+            try:
+                icon_holder[0].stop()
+            except Exception as e:
+                log.warning("icon.stop() raised: %s", e)
 
     hotkey_listener = keyboard.GlobalHotKeys({
         cfg["hotkey"]["toggle"]: on_toggle,
@@ -363,13 +386,26 @@ def main() -> int:
 
     keystroke_listener.start()
     log.info(
-        "ZhType running. Toggle: %s. Quit: %s.",
+        "ZhType running. Toggle: %s. Quit: %s. Mode: %s.",
         cfg["hotkey"]["toggle"],
         cfg["hotkey"]["quit"],
+        "no-tray" if args.no_tray else "tray",
     )
 
     try:
-        stop_event.wait()
+        if args.no_tray:
+            stop_event.wait()
+        else:
+            # pystray on Windows must run on the main thread. The listener
+            # threads + ping thread are already running in the background;
+            # icon.run() blocks here until icon.stop() (from quit hotkey or
+            # tray menu). Import lazily so --no-tray doesn't pay the import
+            # cost when pystray/PIL aren't strictly needed.
+            from zhtype.tray import build_tray
+            icon = build_tray(state, on_toggle=on_toggle, on_quit=on_quit)
+            icon_holder.append(icon)
+            icon.run()
+            stop_event.set()
     except KeyboardInterrupt:
         log.info("KeyboardInterrupt, shutting down")
     finally:

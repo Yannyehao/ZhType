@@ -51,8 +51,13 @@ class Translator:
         chinese: str,
         *,
         prefix_context: str | None = None,
+        target_lang: str = "en",
     ) -> TranslateResult:
-        prompt = build_prompt(chinese, prefix_context=prefix_context)
+        prompt = build_prompt(
+            chinese,
+            prefix_context=prefix_context,
+            target_lang=target_lang,
+        )
         # num_predict scales with input length so long paragraphs aren't cut off.
         # Roughly: English needs ~1 token per Chinese char + slack.
         num_predict = max(256, len(chinese) * 2 + 64)
