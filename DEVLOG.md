@@ -5,6 +5,34 @@
 
 ---
 
+## 2026-04-27 / Phase 0 端到端跑通（记事本中→英替换）/ pynput + IME 三连坑 / 下次决策延迟优化方向
+
+**做了什么**
+- `feature/e2e-smoke` 分支：实机端到端测试，记事本里 `今天天气不错。` 自动替换为 `The weather is nice today.`
+- 重写 `listener.py`：从"按键缓冲 CJK 字符"改为"检测句末键触发"
+- 重写 `main.py` 的 trigger 流程：`Shift+Home → Ctrl+C → 读剪贴板 → 翻译 → 写剪贴板 → Shift+Home → Ctrl+V`
+- 给所有 ctypes 调用加 `argtypes` / `restype`（HANDLE → `c_void_p`）
+- 合并到 main，删除 feature 分支
+- 实测延迟：冷启动 5.6s（首次模型加载到 VRAM），warm 稳定在 2.4-2.6s
+
+**遇到问题（三连坑，全是 Win32 / IME 底层细节）**
+1. **pynput 看不到 IME 提交的汉字**：`WH_KEYBOARD_LL` 是低级钩子，只能拿原始扫描码，IME 合成完的汉字走 `WM_IME_CHAR` 直接送到 app，钩子根本不经过。→ 改用剪贴板抓取
+2. **ctypes 64 位指针被截断**：没设 `restype` 时 ctypes 默认按 `c_int`（32 位）解析，`GetClipboardData` 返回的 64 位 HANDLE 被截断 + 符号扩展，访问时 access violation 被吞掉，看起来像剪贴板为空（实际有数据）。地址 `0xFFFFFFFFAC0FCAA0` 的 `0xFFFFFFFF` 高位就是符号扩展的标志
+3. **`ctrl.type()` 被 IME 拦截转回中文**：pynput 的 type 走 `KEYEVENTF_UNICODE` → `WM_CHAR`，Microsoft Pinyin 在中文模式下把英文字母当拼音处理。"The weather is nice today." 被注入后变成 `T和weatheris你测today。`（he→和、ni→你、ce→测）。→ 必须改用剪贴板写入 + `Ctrl+V` 粘贴
+
+**反思**：第 2 个坑最严重——我跳着怀疑 IME / Notepad / `keybd_event`，加了一堆诊断，但没先检查最基础的 ctypes 签名是否正确。根因发现后，前面所有的怀疑都是冤枉的。**写 ctypes 调 Win32 API，`argtypes/restype` 必须设**，特别是返回 HANDLE/pointer 的函数。
+
+**下次从哪开始**
+1. **延迟优化决策**：原 PLAN.md 写 <200ms，但 Qwen3-14B 实测 warm 2.4s 是物理下限（prompt 处理 ~700ms + 7 token 输出 ~200ms + reasoning overhead）。需要决策：
+   - A. 换 Qwen3-4B 或 Qwen2.5-7B（~600ms，质量略降）
+   - B. 保 14B + 启动预热消除冷启动 + 加流式注入
+   - C. 接受 2-3s + 加 loading 指示
+2. PLAN.md 的 <200ms 目标需要修
+3. Phase 0 剩余验证：`Ctrl+Alt+Z` toggle、Chrome 地址栏、Word 三场景
+4. 4 类场景 prompt 调优（代码注释 / 邮件 / 聊天 / 文档）
+
+---
+
 ## 2026-04-27 / 补齐工作流规范 / 分支、environment.yml、DEVLOG 格式三项缺失 / 下次从端到端实机测试开始
 
 **做了什么**
