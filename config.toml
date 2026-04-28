@@ -1,7 +1,9 @@
 [ollama]
 host = "http://localhost:11434"
-model = "qwen3:14b"
-timeout_seconds = 5.0
+# Picked from tests/bench_models.py 2026-04-27:
+# qwen2.5:7b warm 230ms, quality matches qwen3:14b on all 4 scenarios.
+model = "qwen2.5:7b"
+timeout_seconds = 10.0
 
 [trigger]
 sentence_endings = ["。", "？", "！", "?", "!", ".", "\n"]
