@@ -14,31 +14,42 @@
 
 ---
 
-## 技术架构（Phase 0 实际实现）
+## 技术架构（当前实现，含 C personalization）
 
 ```
 用户在任意 App 输入中文（IME 在 App 里直接 commit）
         ↓
-pynput.Listener on_press → 检测句末键（。？！?!. + Enter）
+pynput.Listener on_press → 检测句末键（。？！?!.，Enter 已移除）
         ↓ （触发）
 handle_trigger 同步 set_injecting(True)，spawn worker thread
         ↓
 worker: GetClipboardSequenceNumber 快照
         ↓
-Shift+Home 选中当前行 → Ctrl+C 复制
+Ctrl+A 抓取（Notion 第一次按 = block 内文字 / Notepad = 全文 / 文本框 = 全部）
         ↓
-比对 sequence number — 没变则 skip（空选防误触）
+Ctrl+C 复制 → 比对 sequence number（没变 = 空选，skip）
         ↓
-读剪贴板（ctypes，UTF-16），_has_chinese 过滤
+读剪贴板 → _split_last_chinese_run(text) -> (prefix, 中文段, suffix)
         ↓
-httpx → ollama localhost:11434 → qwen2.5:7b
-        ↓ （worker 全程 set_injecting=True，listener 不再触发）
-写英文到剪贴板 → Shift+Home 重选 → Ctrl+V 粘贴
+translator.translate(中文段, prefix_context=prefix)
+        ↓
+   prompts.build_prompt 拼:
+     SYSTEM_PROMPT (启动时一次性载入 user_profile.md，含画像 + 偏好 + 词典)
+     + Document context: <<<prefix>>>      ← LLM 只读，不输出
+     + Translate this segment: <中文段>
+        ↓
+httpx → ollama localhost:11434 → qwen2.5:7b → 英文译文
+        ↓
+final = prefix + 译文 + suffix              ← LLM 不接触 prefix/suffix，杜绝改写
+        ↓
+SetClipboardData(final) → Ctrl+V (复用第一次 Ctrl+A 的选区)
         ↓
 finally: set_injecting(False)
 ```
 
-后台 daemon 线程：每 2s 发一个 `num_predict:1` 心跳 ping，**和 translate 共享同一 `httpx.Client(max_connections=1)`**，把 Ollama 维持在 per-connection fast path。
+**Personalization 关键设计**：前文 prefix 由代码层拼回，绝不经 LLM。LLM 只做"翻译这段中文，参考上文风格/术语"一件事。即使 LLM 想优化前文也办不到。
+
+**后台 daemon 线程**：每 2s 发一个 `num_predict:1` 心跳 ping，**和 translate 共享同一 `httpx.Client(max_connections=1)`**，把 Ollama 维持在 per-connection fast path。
 
 ### 硬件
 
@@ -76,17 +87,20 @@ ZhType/
 ├── config.toml             # 模型、触发标点、热键
 ├── environment.yml         # conda 环境锁定
 ├── README.md               # 快速启动
-├── DEVLOG.md               # 进度日志（追加式，含 Phase 0 复盘）
+├── DEVLOG.md               # 进度日志（追加式，含 Phase 0 复盘 + C 复盘）
 ├── PLAN.md                 # 本文件
 ├── .gitignore
+├── user_profile.md         # gitignore：个人画像 + 翻译偏好 + 专名词典（C personalization 加）
+├── user_profile.example.md # 脱敏模板，进 git
 ├── zhtype/
-│   ├── main.py             # 入口 + Win32 ctypes 绑定 + handle_trigger 主流程
+│   ├── main.py             # 入口 + Win32 ctypes + _split_last_chinese_run + handle_trigger
 │   ├── listener.py         # pynput 句末键检测（不再缓冲 CJK）
-│   ├── translator.py       # ollama HTTP + 2s 心跳 ping daemon
+│   ├── translator.py       # ollama HTTP + 2s 心跳 ping + 接 prefix_context kwarg
 │   ├── state.py            # 线程安全 enabled 标志
-│   └── prompts.py          # 翻译 prompt 模板
+│   └── prompts.py          # 启动读 user_profile.md → SYSTEM_PROMPT；build_prompt 接 prefix_context
 └── tests/
     ├── test_translator.py  # pytest smoke test（ollama 不在跑则 skip）
+    ├── test_segment.py     # split 算法 11 case 单测（C personalization 加）
     ├── bench_models.py     # 5 候选 × 4 场景模型 bench
     └── probe_latency.py    # Ollama fast/slow path 延迟探针
 ```
@@ -109,14 +123,14 @@ ZhType/
 - [x] **重复触发 dedupe**：injecting flag 覆盖整个 worker
 - [x] **空选剪贴板防误触**：`GetClipboardSequenceNumber` 比对
 - [x] **DEVLOG 记录所有踩坑**：完整
-- [ ] ~~4 类场景翻译质量主观接受~~ → 推到 C personalization 一起重写 prompt
+- [x] **段抓取 + 用户画像**（C personalization，2026-04-28）：Ctrl+A + split + user_profile.md
+- [ ] ~~4 类场景翻译质量主观接受~~ → C personalization 后由 BBBoy 真实使用累积 issue
 - [ ] ~~Chrome / Word / VS Code 三个 App 验证~~ → 推到 Phase 1 espanso
 
-**Phase 0 已知遗留**：
+**当前已知遗留**：
 
-- **B1：中英混合句翻译质量** — 当前 prompt 规则 5 让混合输入"原样返回"，导致 `'This job as a中介really...'` 这种夹生饭。推到 C personalization 重写 prompt 时一起改
-- **触发键英文 `.?!` 误触发** — 文件名/域名/版本号里的 `.` 都会触发翻译。方案待定（去掉 `.?!` / debounce / 上下文判断）
-- **专名错译** — qwen2.5:7b 的世界知识有限（蒙特利尔→McGill）。需要 C personalization 用 user_profile 喂上下文
+- **触发键英文 `.?!` 误触发** — 文件名/域名/版本号里的 `.` 都会触发翻译（D4 候选，BBBoy 撞到再修）
+- **Notion 多 block** — Ctrl+A 只抓当前 block；跨多 block 的中文需要分段触发（短期可接受）
 - **Electron App 注入不稳定** — Phase 1 espanso 或 Phase 2 Accessibility 解决
 - **跨窗口缓冲不区分** — Phase 2 Accessibility 解决
 
@@ -128,6 +142,8 @@ ZhType/
 4. 模型选型：bench 5 候选 → qwen2.5:7b（质量追平 14b，VRAM 减半）
 5. 延迟突破：2s 心跳 ping + 共享 `httpx.Client(max_connections=1)`，Ollama fast path 是 per HTTP 连接
 6. Trigger 健壮性：injecting flag 全程覆盖 + `GetClipboardSequenceNumber` 防空选误触
+7. **抓取范围**（C personalization）：Ctrl+A 替代 Shift+Home。Notion 第一次 Ctrl+A 选 block 内文字（跳过 title/properties），第二次升级到 block 边界——所以粘贴前不能再 select，否则 Notion 把替换变成"追加新 block"
+8. **代码层拼接 prefix/suffix**：LLM 只翻 segment，前文（含已成稿英文）由代码原样拼回。结构上不可能让 LLM 改写已定稿内容
 
 ---
 

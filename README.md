@@ -6,10 +6,11 @@
 
 ---
 
-## 当前状态：Phase 0 ✅ 完成（2026-04-28）
+## 当前状态：Phase 0 + C personalization ✅（2026-04-28）
 
-- 全局键盘监听检测句末键（。？！?!. + Enter）→ Shift+Home + Ctrl+C 抓当前行 → ollama 翻译 → Shift+Home + Ctrl+V 粘贴
-- 后台 2s 心跳 ping 维持 Ollama fast path（实测平均延迟 ~360ms）
+- 全局键盘监听检测句末键（`。？！?!.`，Enter 已移除以保留中文段落换行） → **Ctrl+A 抓当前 block / 整文** → 代码层切分 `(prefix, 中文段, suffix)` → ollama 翻译中文段（前文作为 document context 喂给 LLM）→ 拼回 `prefix + 译文 + suffix` → Ctrl+V 粘贴
+- **用户画像 prompt**：`user_profile.md`（gitignore，本地填）启动时拼进 SYSTEM_PROMPT，含个人上下文 + 翻译偏好 + 专名词典；前文绝不经 LLM，杜绝已成稿英文被改写
+- 后台 2s 心跳 ping 维持 Ollama fast path（实测平均延迟 ~360ms，加 profile 后 ~500-650ms）
 - toggle 热键 `Ctrl+Alt+Z`：临时关闭翻译，正常输入中文
 - 退出热键 `Ctrl+Alt+Q`：干净退出（Ctrl+C 被 pynput 钩子吃掉）
 
@@ -49,7 +50,16 @@ conda env create -f environment.yml
 conda activate zhtype
 ```
 
-### 3. 启动
+### 3. 配 user_profile.md（个人化，可选但强烈建议）
+
+```bash
+cp user_profile.example.md user_profile.md
+# 然后编辑 user_profile.md，填上你的身份 / 翻译偏好 / 专名词典
+```
+
+`user_profile.md` 是 gitignore 的，不会进 git。空白也能跑（fallback 到通用 prompt），但加上后翻译质量明显上一档（专名不会乱猜、风格匹配）。改完要重启进程才生效。
+
+### 4. 启动
 
 ```bash
 python -m zhtype.main
@@ -60,6 +70,7 @@ python -m zhtype.main
 ```
 ZhType running. Toggle: <ctrl>+<alt>+z. Quit: <ctrl>+<alt>+q.
 keepalive ping started (interval=2.0s)
+loaded user_profile.md (XXXX chars)
 ```
 
 打开记事本，开中文输入法，敲一句中文 + 句号，看英文是否替换上来。**`Ctrl+Alt+Q` 退出**（不是 Ctrl+C）。
@@ -77,13 +88,12 @@ keepalive ping started (interval=2.0s)
 
 ---
 
-## 已知限制（Phase 0 范围）
+## 已知限制
 
 - Electron 系 App（VS Code、Slack、Discord）注入可能不稳定 → Phase 1/2 处理
 - 跨窗口缓冲区不区分 → Phase 2 处理
-- 触发键英文 `.?!` 在文件名/域名/版本号场景会误触发（如 `main.py`）
-- 中英混合输入翻译质量不稳（混合模式 prompt 待调优）
-- 专名错译（模型世界知识有限，如蒙特利尔→McGill） → 待 personalization 喂上下文
+- 触发键英文 `.?!` 在文件名/域名/版本号场景会误触发（如 `main.py`、`1.0.5`） → D4 候选
+- Notion 多 block 编辑：Ctrl+A 只抓当前 block，跨多个 block 的中文需要分段触发
 - 仅 Windows 测过；macOS 留给 Phase 1（espanso）
 
 ---
@@ -92,12 +102,15 @@ keepalive ping started (interval=2.0s)
 
 | 文件 | 作用 |
 |------|------|
-| `zhtype/main.py` | 入口 + Win32 ctypes 绑定 + handle_trigger 主流程（含剪贴板序列号防误触、injecting flag 全程覆盖） |
+| `zhtype/main.py` | 入口 + Win32 ctypes + `_split_last_chinese_run(text) -> (prefix, segment, suffix)` + handle_trigger 主流程（剪贴板序列号防空选 + injecting flag 全程覆盖） |
 | `zhtype/listener.py` | pynput 句末键检测（不缓冲 CJK，IME 钩子拿不到） |
-| `zhtype/translator.py` | ollama HTTP + 2s 心跳 ping daemon（共享单一 httpx.Client） |
+| `zhtype/translator.py` | ollama HTTP + 2s 心跳 ping + `translate(*, prefix_context=...)` 接 document context |
 | `zhtype/state.py` | 全局 enabled 标志 |
-| `zhtype/prompts.py` | 翻译 prompt 模板 |
+| `zhtype/prompts.py` | 启动时读 `user_profile.md` 拼 SYSTEM_PROMPT，`build_prompt(*, prefix_context=...)` |
 | `config.toml` | 模型、触发标点、热键 |
-| `tests/test_translator.py` | smoke test |
+| `user_profile.md` | **gitignore**：个人上下文 + 翻译偏好 + 专名词典；启动时一次性读 |
+| `user_profile.example.md` | 脱敏模板，进 git 供参考 |
+| `tests/test_translator.py` | ollama smoke test |
+| `tests/test_segment.py` | split 算法 11 case 单测 |
 | `tests/bench_models.py` | 模型 bench（5 候选 × 4 场景） |
 | `tests/probe_latency.py` | Ollama fast/slow path 延迟探针 |
