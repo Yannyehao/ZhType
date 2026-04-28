@@ -31,6 +31,7 @@ class Translator:
             "model": self._model,
             "prompt": prompt,
             "stream": False,
+            "think": False,
             "options": {"temperature": 0.2, "num_predict": 256},
         }
         t0 = time.perf_counter()
