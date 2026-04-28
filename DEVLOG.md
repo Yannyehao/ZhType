@@ -5,6 +5,45 @@
 
 ---
 
+## 2026-04-27 / 延迟瓶颈定位（不是 KV cache，是 Ollama/GPU 空闲态）/ total_duration 看不见的 2 秒 / 下次实现 2s 心跳 ping
+
+**做了什么**
+- `feature/latency-probe` 分支：写 [tests/probe_latency.py](tests/probe_latency.py)，对比三种调用模式 × 同一 prompt，捕捉 Ollama 返回的全部时延字段（`total_duration` / `load_duration` / `prompt_eval_duration` / `eval_duration`）
+- 跑了三轮探针 + 一轮阈值 bracket，全部结果存 [tests/probe_latency_results.log](tests/probe_latency_results.log)
+
+**关键数据**
+
+| 调用间隔 | wall (ms) | Ollama total_dur (ms) | "看不见"的开销 |
+|---------|----------:|----------------------:|---------------:|
+| 连续 (A) | 250 | ~250 | 0 |
+| 1s | 150-400 | ≈ wall | ~0 |
+| **3s** | 180-420 | ≈ wall | ~0 |
+| **5s** | **2400** | 340-400 | **~2000ms** |
+| 10s | 2300 | ~500 | ~1800ms |
+| 30s | 2585 | 520 | ~2000ms |
+
+**根因判断**：
+- ❌ KV cache 失效不是主因：`prompt_eval_duration` 6ms→172ms，差 166ms，远不到 2 秒
+- ❌ 模型卸载不是主因：`load_duration` 一直 100-150ms，模型一直在 VRAM
+- ❌ `/api/chat` 不是解药：和 `/api/generate` 一样慢
+- ❌ 10 秒间隔的心跳 ping 不解决：心跳本身也要 2.3s
+- ✅ **真正的瓶颈：Ollama 处理时间（`total_duration`）只占 wall 的 1/5，剩下 ~2 秒在 Ollama 之外**——HTTP/调度/CUDA driver/Windows GPU power management 某一层
+- ✅ **阈值在 3s ~ 5s 之间**：≤3s 间隔的连续调用一直是 fast path（200-500ms）；≥5s 立刻掉到 slow path（2400ms）
+
+**结论**：在 Windows + RTX 4090 + Ollama 这套栈下，Ollama 服务端有一个 ~3 秒的"空闲冷却"窗口，超过就触发 ~2 秒的全栈唤醒成本（最可能是 NVIDIA P-state 降频 + CUDA context 切换）。`keep_alive` 配置只管模型权重在 VRAM，管不到这个。
+
+**遇到问题**
+- 第一轮探针只看了 `prompt_eval_duration` 没抓 `total_duration` 和 `load_duration`，差点把锅扣在 KV cache 头上。补上字段重跑，发现"Ollama 自己只用了 520ms 但 wall 是 2585ms"才找到真正的方向
+- 第一轮心跳测试用 10s 间隔，结论"ping 没用"——其实是 ping 间隔本身已经在 slow path 里。3s vs 5s 的 bracket 才暴露真相
+
+**下次从哪开始**
+1. **新分支 `feature/keepalive-ping`**：在 `Translator` 启动时跑一个后台守护线程，每 2s 发一次 `num_predict:1` 的 minimal 请求；预期实机延迟从 2.5s → 250-500ms（10×）
+2. 实测验收：在记事本里手打中文 + 句号，看延迟是否稳定 <500ms
+3. 如果心跳方案有副作用（GPU 占用 / 风扇 / 视频翻译项目抢 VRAM），考虑：仅在 listener 检测到第一个 CJK 字符后才启动心跳，sentence trigger 后停掉
+4. PLAN.md 修正延迟目标：<500ms（带心跳的 Phase 0 实际可达），原 <200ms 不现实
+
+---
+
 ## 2026-04-27 / 模型 bench + 切换到 qwen2.5:7b / 实机延迟与 bench 不一致 / 下次调查 ollama keep_alive / KV cache
 
 **做了什么**
