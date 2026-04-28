@@ -11,3 +11,8 @@ venv/
 build/
 dist/
 .claude/settings.local.json
+
+# Personal context loaded into the translator SYSTEM prompt — contains
+# real names, employer, address area. Use user_profile.example.md as a
+# template instead.
+user_profile.md

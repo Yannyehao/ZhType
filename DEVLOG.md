@@ -5,6 +5,46 @@
 
 ---
 
+## 2026-04-28 / C personalization + 整段抓取（Notion 友好）/ Notion 的 Ctrl+A 三段式坑 / 下次真实使用一段，决定 L4 托盘 还是 D4 触发键收紧
+
+**做了什么**
+
+`feature/c-personalization` 一次合 main，Phase 0 「当前行抓取 + 无 personalization」一刀升级为 「整段抓取 + 用户画像 + 文档上下文」。
+
+- **抓取范围**：[zhtype/main.py](zhtype/main.py) `_select_line` (Shift+Home) → `_select_all` (Ctrl+A)。Notepad 抓全文，Notion 抓 block 内文字（自动跳过 title/properties），Claude prompt textarea 抓整框
+- **段切分**：新增 `_split_last_chinese_run(text) -> (prefix, segment, suffix)`。从尾向前找最后一段连续中文，short embedded 英文专名（< 20 字符）留在 segment 内，blank line / ≥ 20 字符英文段为段边界
+- **用户画像**：[user_profile.md](user_profile.md)（gitignore）+ [user_profile.example.md](user_profile.example.md) 模板。BBBoy 真实 work + personal context + 翻译偏好（中性日常自然，长度匹配，美式拼写，中英混合也翻）+ 词典（Mila/UdeM/BNC/Bell Centre/Larissa/叶页/金刚经/紫微斗数/老师拼音 等 15+ 条专名）
+- **prompt 改造**：[prompts.py](zhtype/prompts.py) 启动时一次性读 profile 拼进 SYSTEM_PROMPT（一次 4730 字符），`build_prompt(*, prefix_context=...)` 把抓到的前文作为"document context"喂给 LLM，纯做术语 / 风格参考；前文绝对不经 LLM，由代码层 `final = prefix + LLM(segment) + suffix` 拼回——LLM 不可能改写已成稿英文
+- **suffix 保护**：cursor 之后的内容（中间编辑场景）作为 suffix 原样粘回，不会丢字
+- **trailing 标点规则**：`. , ; : ? !` 和中文 `。 ， ； ： ？ ！` 紧贴最后中文字的，被拉回 segment 让 LLM 转换 `。→.`
+- **测试**：[tests/test_segment.py](tests/test_segment.py) 11 case 覆盖纯中文 / blank-line 分段 / habit tracker 整段 / 嵌入英文 / 中文 vs ASCII 句号 / 中间编辑 cursor-后内容保留。+ test_translator 端到端打 ollama 也通过（含新 4730 字符 SYSTEM_PROMPT + prefix_context 链路）
+
+**遇到问题（三个连环坑，PAdc 跑了两轮）**
+
+1. **第一轮 split bug — leading 英文被孤立成 prefix**：`'habit tracker也纳入...'` 切成 prefix=`'habit tracker'` + segment=`'也纳入...'`，粘回去变成 `'habit trackerAlso include...'` 没空格。修复：split 算法走完整段没遇到段边界（无 `\n\n`、无 ≥20 非中文）时，`broke_on_gap=False` → boundary 重置为 0，整段归 segment
+
+2. **Notion Ctrl+A 三段式坑（最隐蔽）**：第一轮换 Ctrl+Shift+Home → Ctrl+A 后，BBBoy 实测发现"翻译没替换原文，被追加在下面"。根因：Notion 的 Ctrl+A 第一次按选 block 内文字，**第二次按升级到整 block 边界**，我代码里粘贴前防御性 `_select_all()` 第二次正好踩中——Notion 把"选 block 边界 + 粘贴"当作"在这个 block 后追加新 block"。修复：删掉粘贴前的二次 select，第一次 Ctrl+A 的选区在 Ctrl+C 之后还活着，set_clipboard 不影响焦点 / 选区，直接 Ctrl+V 就替换
+
+3. **Trailing 标点没被转换**：BBBoy 输入 `中文。` 时 `。` 留在 suffix 没经 LLM，输出 `English translation。` 中文句号没变成英文。修复：加 `_TRAILING_PUNCT`，把紧贴最后中文字的标点拉回 segment 让 LLM 转
+
+**机制提炼（写给将来的我）**
+
+- **Phase 0 的"防御性重新 select"在 Notion 反成 bug** —— 防御逻辑是基于 Phase 0 验证场景（Notepad）的隐含假设。换了 app（Notion）就翻车。教训：每加一条防御逻辑，记下"我假设这个场景下 X 不会发生"，换场景时显式回看
+- **应用差异比想象中大**：Ctrl+A 在 Notepad / Notion / Word / VS Code 含义都不同。短期靠"主场景驱动"（Notion + Claude prompt），长期可能要 GetForegroundWindow + per-app 策略表
+- **代码层拼接 prefix 的设计很值** —— LLM 完全不接触前文英文，所以根本不可能"顺手优化"已成稿内容。比"prompt 强约束让 LLM 别改"稳得多
+- **单测对纯函数 split 是高 ROI**：写 split 时第一版就有 bug（习惯思维），单测立刻暴露；后续 trailing 标点 / suffix 三元组改动也都靠单测兜底，避免回归
+
+**下次从哪开始**
+
+1. **BBBoy 真实使用一段时间**（写 Notion 笔记 + Claude 提示词）—— 看翻译质量、专名错译、延迟感受，攒 issue 列表
+2. 已挂的下段候选（按当前优先级排）：
+   - **D4 触发键收紧**（修 `lab.` / `main.py` / `1.0.5` 误触发）—— BBBoy 撞到才修
+   - **L4 托盘包装**（pythonw + pystray + 双击启动 + 开机自启，~1.5h）—— 想"开机就自动跑"时做
+   - **Phase 1 espanso 跨平台**（macOS + 多 App 覆盖，1-2 天）—— 远期路线，不急
+3. C personalization 词典 BBBoy 用一段时间会发现新词没收录，到时候直接编辑 user_profile.md 重启进程即可（profile 是启动时一次性读，不需要改代码）
+
+---
+
 ## 2026-04-28 / Enter 不再触发翻译 / Phase 0 复盘刚写完就发现的真痛点 / 下次 BBBoy 真实使用一段时间收集反馈
 
 **做了什么**
