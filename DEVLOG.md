@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-04-28 / Enter 不再触发翻译 / Phase 0 复盘刚写完就发现的真痛点 / 下次 BBBoy 真实使用一段时间收集反馈
+
+**做了什么**
+- `feature/no-enter-trigger` 分支：[config.toml](config.toml) `sentence_endings` 去掉 `"\n"`；[zhtype/listener.py](zhtype/listener.py) 的 Enter 检测改成读 config 的 `_trigger_on_enter` 标志
+- 想恢复 Enter 触发只要把 `"\n"` 加回 config，listener 不需要改
+
+**遇到问题**
+- 这条 fix 是 Phase 0 复盘**写完合并到 main 之后**才暴露的痛点：BBBoy 反馈"输入跳行了我现在不知道怎么办"——写中文段落正常按 Enter 换行被翻译打断了。复盘条目里把 Enter 触发列在"已知遗留"，但 BBBoy 实际想"用一段时间"才发现这是阻断级别的，不是可推后的
+- **流程教训**：Phase 完成的 PDCA "A" 步复盘只能基于"当前已知"。真实使用反馈会在复盘后继续涌出。复盘不是终点，是"现阶段已知信息的快照"
+
+**下次从哪开始**
+1. BBBoy 真实使用一段时间，撞到啥再说
+2. 当前已挂的下段三选一（Notion 同步过）：C personalization / L4 托盘包装 / Phase 1 espanso
+
+---
+
 ## 2026-04-28 (Phase 0 复盘) / Phase 0 收尾，所有验收项达成 / 触发键与混合句质量推后 / 下次决定 Phase 1 还是先做 personalization
 
 **Phase 0 完成清单**
