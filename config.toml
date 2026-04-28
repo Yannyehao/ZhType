@@ -6,7 +6,9 @@ model = "qwen2.5:7b"
 timeout_seconds = 10.0
 
 [trigger]
-sentence_endings = ["。", "？", "！", "?", "!", ".", "\n"]
+# Enter (\n) was removed: pressing Enter to wrap a line in the middle of
+# typing a Chinese paragraph would fire a translation mid-thought.
+sentence_endings = ["。", "？", "！", "?", "!", "."]
 also_trigger_on_comma = false
 max_buffer_chars = 200
 min_buffer_chars = 2
