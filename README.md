@@ -20,12 +20,12 @@
 下载 [ollama for Windows](https://ollama.com/download) 并安装，然后：
 
 ```bash
-ollama pull qwen3:14b
+& "C:\Users\yehao\AppData\Local\Programs\Ollama\ollama.exe" pull qwen3:14b
 # 如果 registry 暂未收录 Qwen3，回退到：
-# ollama pull qwen2.5:14b
+# & "C:\Users\yehao\AppData\Local\Programs\Ollama\ollama.exe" pull qwen2.5:14b
 ```
 
-ollama 默认监听 `localhost:11434`。验证：
+ollama 默认监听 `localhost:11434`。如果你已经把它加进 PATH，也可以直接用 `ollama` 命令。验证：
 
 ```bash
 curl http://localhost:11434/api/generate -d "{\"model\":\"qwen3:14b\",\"prompt\":\"翻译为自然英文：今天天气真好。\",\"stream\":false}"
@@ -37,8 +37,8 @@ curl http://localhost:11434/api/generate -d "{\"model\":\"qwen3:14b\",\"prompt\"
 
 ```bash
 cd C:\Users\yehao\Documents\04Interest\ZhType
-C:\Users\yehao\anaconda3\python.exe -m venv .venv
-.venv\Scripts\activate
+conda create -y -n zhtype python=3.13 pip
+conda activate zhtype
 pip install -e .
 ```
 

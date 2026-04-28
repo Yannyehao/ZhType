@@ -11,37 +11,23 @@ from zhtype.state import AppState
 log = logging.getLogger("zhtype.listener")
 
 
-def _is_chinese_char(ch: str) -> bool:
-    if not ch or len(ch) != 1:
-        return False
-    code = ord(ch)
-    if 0x4E00 <= code <= 0x9FFF:
-        return True
-    if 0x3400 <= code <= 0x4DBF:
-        return True
-    if 0x3000 <= code <= 0x303F:
-        return True
-    if ch in "，。？！；：、""''（）《》":
-        return True
-    return False
-
-
 class KeystrokeListener:
+    """Detects sentence-ending key presses and fires on_trigger.
+
+    Character buffering was removed: IME-committed characters (CJK) are not
+    visible to pynput's WH_KEYBOARD_LL hook. Text is grabbed via clipboard
+    in the trigger handler instead.
+    """
+
     def __init__(
         self,
         state: AppState,
         sentence_endings: list[str],
-        also_trigger_on_comma: bool,
-        max_buffer_chars: int,
-        min_buffer_chars: int,
-        on_trigger: Callable[[str], None],
+        on_trigger: Callable[[], None],
     ):
         self._state = state
-        self._endings = set(sentence_endings)
-        if also_trigger_on_comma:
-            self._endings |= {"，", ","}
-        self._max = max_buffer_chars
-        self._min = min_buffer_chars
+        # pynput only sees raw keystrokes; keep only ASCII trigger chars + enter
+        self._endings = set(sentence_endings) & set("。？！?!.\n,，")
         self._on_trigger = on_trigger
         self._injecting = threading.Event()
         self._listener: keyboard.Listener | None = None
@@ -58,37 +44,13 @@ class KeystrokeListener:
         if not self._state.enabled:
             return
 
-        ch: str | None = getattr(key, "char", None)
-
         if key == keyboard.Key.enter:
-            self._handle_trigger("\n")
+            self._on_trigger()
             return
 
-        if key in (keyboard.Key.esc, keyboard.Key.tab):
-            self._state.clear()
-            return
-
-        if ch is None:
-            return
-
-        if ch in self._endings:
-            self._handle_trigger(ch)
-            return
-
-        if _is_chinese_char(ch):
-            self._state.append(ch)
-            if self._state.buffer_len() > self._max:
-                log.info("buffer overflow, clearing")
-                self._state.clear()
-
-    def _handle_trigger(self, ending: str) -> None:
-        text = self._state.buffer_text()
-        if len(text) < self._min:
-            self._state.clear()
-            return
-        full = text + ending
-        self._state.clear()
-        self._on_trigger(full)
+        ch: str | None = getattr(key, "char", None)
+        if ch is not None and ch in self._endings:
+            self._on_trigger()
 
     def start(self) -> None:
         self._listener = keyboard.Listener(on_press=self._on_press)
