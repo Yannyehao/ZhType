@@ -5,6 +5,27 @@
 
 ---
 
+## 2026-04-28 / 实现 2s 心跳 ping，bench 实测 10× 提速 / 心跳必须复用同一个 HTTP 连接 / 下次记事本实测验收
+
+**做了什么**
+- `feature/keepalive-ping` 分支：[zhtype/translator.py](zhtype/translator.py) 的 `Translator.__init__` 启动后台 daemon 线程，每 2s 发 `num_predict:1` 的最小请求；`close()` 时 stop event + join
+- 实测对比：30s 间隔的 translate 调用，**2250-2499ms → 201-394ms**（10×）；back-to-back 调用从 250ms 降到 158ms
+
+**遇到问题（重要踩坑）**
+- 第一版用了**独立** `_ping_client` 给心跳，结果实测心跳没用，translate 还是 2.2s
+- 加诊断脚本对比"共享 client" vs "独立 client" 才发现：**Ollama 的 fast path 是 per HTTP 连接**——心跳保住的是心跳自己那条 TCP 连接，translate 那条连接照样 idle 进入 slow path
+- 修复：改用单一 `httpx.Client`，并设 `limits=Limits(max_connections=1, max_keepalive_connections=1)`，强制所有请求走同一条连接（防止 httpx 连接池在 ping/translate 并发时开第二条连接）
+
+**反思**：probe 阶段我们一直用一个 client 测，所以根本没看到这个 per-connection 的细节。"shared client + 高频 ping → 快"在 probe 里恰好是对的，但拆分到生产代码里加了独立心跳 client 就破功了。**结论提炼为机制时，要把当时实验的隐含假设也写下来。**
+
+**下次从哪开始**
+1. **BBBoy 验收**：跑 `python -m zhtype.main`，记事本里间隔 30s+ 打 5-10 句中文 + 句号，看延迟是否稳定 <500ms（启动后日志会打印 `keepalive ping started (interval=2.0s)`）
+2. 验收通过 → Phase 0 延迟目标达成；剩余 Phase 0 任务：Chrome / Word / VS Code 端到端 + `Ctrl+Alt+Z` toggle 单测 + 4 类场景 prompt 调优
+3. 副作用观察：心跳 GPU 占用估算 ~250ms × 0.5/s = 12.5% duty cycle，跑视频翻译时是否冲突待测
+4. PLAN.md 延迟目标改为 <500ms（带心跳的 Phase 0 实际可达）
+
+---
+
 ## 2026-04-27 / 延迟瓶颈定位（不是 KV cache，是 Ollama/GPU 空闲态）/ total_duration 看不见的 2 秒 / 下次实现 2s 心跳 ping
 
 **做了什么**
