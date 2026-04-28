@@ -233,17 +233,29 @@ def main() -> int:
         enabled = state.toggle()
         log.info("toggled %s", "ON" if enabled else "OFF")
 
-    hotkey_listener = keyboard.GlobalHotKeys({cfg["hotkey"]["toggle"]: on_toggle})
+    stop_event = threading.Event()
+
+    def on_quit() -> None:
+        log.info("quit hotkey pressed, shutting down")
+        stop_event.set()
+
+    hotkey_listener = keyboard.GlobalHotKeys({
+        cfg["hotkey"]["toggle"]: on_toggle,
+        cfg["hotkey"]["quit"]: on_quit,
+    })
     hotkey_listener.start()
 
     keystroke_listener.start()
-    log.info("ZhType running. Toggle: %s. Ctrl+C to quit.", cfg["hotkey"]["toggle"])
+    log.info(
+        "ZhType running. Toggle: %s. Quit: %s.",
+        cfg["hotkey"]["toggle"],
+        cfg["hotkey"]["quit"],
+    )
 
-    stop_event = threading.Event()
     try:
         stop_event.wait()
     except KeyboardInterrupt:
-        log.info("shutting down")
+        log.info("KeyboardInterrupt, shutting down")
     finally:
         keystroke_listener.stop()
         hotkey_listener.stop()

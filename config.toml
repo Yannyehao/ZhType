@@ -13,6 +13,9 @@ min_buffer_chars = 2
 
 [hotkey]
 toggle = "<ctrl>+<alt>+z"
+# Ctrl+C doesn't reach the process while pynput's WH_KEYBOARD_LL hook is
+# installed, so we register an explicit quit hotkey.
+quit = "<ctrl>+<alt>+q"
 
 [injection]
 backspace_delay_ms = 2
