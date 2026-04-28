@@ -168,53 +168,55 @@ def main() -> int:
         _vk_up(_VK_END, ext=True)
 
     def handle_trigger() -> None:
-        def worker() -> None:
-            # Wait for IME to finish injecting the sentence-ending char
-            time.sleep(0.15)
+        # Set injecting=True synchronously so any keystroke arriving before
+        # the worker thread starts is also ignored — closes the race where
+        # a second sentence-ender during a slow translation would queue a
+        # duplicate worker and grab the same clipboard twice.
+        keystroke_listener.set_injecting(True)
 
-            keystroke_listener.set_injecting(True)
+        def worker() -> None:
             try:
+                # Wait for IME to finish injecting the sentence-ending char
+                time.sleep(0.15)
+
+                # Snapshot clipboard sequence: Windows does NOT update the
+                # clipboard when Ctrl+C runs on an empty selection. Without
+                # this check, we'd read whatever the user copied earlier and
+                # paste a hallucinated translation over their work.
+                seq_before = _user32.GetClipboardSequenceNumber()
                 _select_line()
                 time.sleep(0.08)
                 _copy()
                 time.sleep(0.15)
-            finally:
-                keystroke_listener.set_injecting(False)
-
-            chinese = _get_clipboard().strip()
-            log.info("grabbed: %r", chinese[:60])
-            if not chinese or not _has_chinese(chinese):
-                log.info("no Chinese in clipboard, skipping")
-                keystroke_listener.set_injecting(True)
-                try:
+                seq_after = _user32.GetClipboardSequenceNumber()
+                if seq_after == seq_before:
+                    log.info("clipboard not updated (empty selection?), skipping")
                     _deselect()
-                finally:
-                    keystroke_listener.set_injecting(False)
-                return
+                    return
 
-            log.info("translating %d chars: %r", len(chinese), chinese[:40])
-            result = translator.translate(chinese)
-            if not result.ok:
-                log.warning("translation failed (%s) — leaving original", result.error)
-                keystroke_listener.set_injecting(True)
-                try:
+                chinese = _get_clipboard().strip()
+                log.info("grabbed: %r", chinese[:60])
+                if not chinese or not _has_chinese(chinese):
+                    log.info("no Chinese in clipboard, skipping")
                     _deselect()
-                finally:
-                    keystroke_listener.set_injecting(False)
-                return
+                    return
 
-            log.info("translation [%.0fms]: %r", result.latency_ms, result.text[:80])
+                log.info("translating %d chars: %r", len(chinese), chinese[:40])
+                result = translator.translate(chinese)
+                if not result.ok:
+                    log.warning("translation failed (%s) — leaving original", result.error)
+                    _deselect()
+                    return
 
-            # Set translation into clipboard, then re-select line and Ctrl+V.
-            # We MUST paste, not type: ctrl.type() goes through WM_CHAR which
-            # the Microsoft Pinyin IME intercepts in Chinese mode and converts
-            # English letters back into Chinese pinyin candidates.
-            if not _set_clipboard(result.text):
-                log.warning("set_clipboard failed; aborting paste")
-                return
+                log.info("translation [%.0fms]: %r", result.latency_ms, result.text[:80])
 
-            keystroke_listener.set_injecting(True)
-            try:
+                # We MUST paste, not type: ctrl.type() goes through WM_CHAR
+                # which the Microsoft Pinyin IME intercepts in Chinese mode
+                # and converts English letters back into pinyin candidates.
+                if not _set_clipboard(result.text):
+                    log.warning("set_clipboard failed; aborting paste")
+                    return
+
                 _select_line()
                 time.sleep(0.05)
                 _paste()
