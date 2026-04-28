@@ -2,11 +2,15 @@
 
 Copy this file to `user_profile.md` (gitignored) and fill in your own
 context. The translator loads `user_profile.md` at startup and injects
-its contents into the SYSTEM prompt so the LLM knows who is writing
-and how to render their Chinese into English.
+its contents into the SYSTEM prompt.
 
-If `user_profile.md` is missing, the translator falls back to a generic
-prompt — translation will still work, just with no personalization.
+**Section tagging**: headers starting with `## EN ` apply only when the
+target language is English; `## FR ` headers apply only when target is
+French; everything else (e.g. `## Who I am`) applies to both. Restart
+the process to pick up edits.
+
+If `user_profile.md` is missing entirely, the translator falls back to a
+generic prompt — translation still works, just without personalization.
 
 ---
 
@@ -23,7 +27,7 @@ proper nouns (names of partners, pets, places, books, teachers).]
 
 ---
 
-## Translation preferences
+## EN Translation preferences
 
 - **Length**: [Match input length? Always concise? Always full sentences?]
 - **Register**: [Formal / neutral / casual; switch by context?]
@@ -35,11 +39,38 @@ proper nouns (names of partners, pets, places, books, teachers).]
 
 ---
 
-## Proper-noun glossary
+## FR Translation preferences
+
+- **Variant**: [Quebec / Canadian standard French (français standard
+  d'ici) — recommended if you live in QC; or France standard.]
+- **Register**: [Formal / neutral / casual; tutoyer vs vouvoyer?]
+- **Length**: [Match input length? Always concise?]
+- **Mixed input**: [Translate all Chinese; preserve embedded English
+  technical terms (Quebec-style mixing) or fully francize?]
+- **Punctuation**: [ASCII (. , ? ! ; :) or guillemets « » with
+  non-breaking spaces?]
+- **Spelling**: [OQLF preferences? Pre/post-1990 reform?]
+- **Primary use cases**: [UdeM coursework, QC government email, bilingual
+  notes, etc.]
+
+---
+
+## EN Proper-noun glossary
 
 | Chinese / variant | English form |
 |---|---|
-| [variant 1, variant 2] | `Canonical Form` |
+| [variant 1, variant 2] | `Canonical English form` |
 
 Add entries any time the LLM gets a name wrong. Variants on the left
 should include common typos and case variations the user actually types.
+
+---
+
+## FR Proper-noun glossary
+
+Same idea, but with French forms — only needed for names that differ
+from their English form. Names not listed default to "preserve as-is".
+
+| Chinese / variant | French form |
+|---|---|
+| [variant 1, variant 2] | `Forme française canonique` |

@@ -5,6 +5,78 @@
 
 ---
 
+## 2026-04-28 / 升 qwen3:14b / FR 回归测全过 / 下次真实使用一段攒新 issue
+
+**做了什么**
+
+[config.toml](config.toml) `model = "qwen2.5:7b"` → `qwen3:14b`，timeout 10s → 15s。BBBoy 看了 L4+M1 落地后那条已知 issue（7b 把 "habit tracker" 翻成 "habitant tracker"），直接定调换 14b。
+
+**14b 实测对比**（带 2s 心跳，连续 5 例）
+
+| 场景 | 7b 时 | 14b 时 | 结果 |
+|---|---|---|---|
+| FR `habit tracker 也纳入...` | "habitant tracker"（错） | `Le habit tracker est également inclus dans ce processus.` ✅ | 回归修复 |
+| FR UdeM 作业（formal） | OK | `Je vais rendre mes devoirs à l'Université de Montréal demain.` ✅ | 正式体更地道（rendre ses devoirs vs remettre） |
+| FR `Larissa 去 Bell Centre` | OK | `Larissa est allée au Centre Bell voir un concert aujourd'hui.` ✅ | OK |
+| EN `天气真好` | OK | `The weather is really nice today.` ✅ | OK |
+| EN `habit tracker 也纳入...` | OK | `habit tracker is also incorporated into this process.` ✅ | OK |
+
+**延迟代价**：425-708ms（7b 时 ~250-450ms，多 ~150-200ms）。BBBoy 主场景里都还在 < 1s 阈值，可接受。VRAM 5GB → 9GB，4090 跑 ZhType 14b + Whisper + F5-TTS 还剩 ~10GB 余量。
+
+**机制提炼**
+
+- Phase 0 bench 时「7b 4 场景追平 14b」结论是真的，但 bench 是 EN-only。M1 加 FR + 大量 user_profile 上下文（4827 EN / 5744 FR 字符）后，7b capacity 被吃满，FR glossary 偶尔失效。**Bench 数据外推到 OOD 场景要加保留**——尤其 capacity 维度的扩展（更多语种 / 更长 prompt）
+- 升级路径很短：因为 model 是 [config.toml](config.toml) 一行参数，业务代码无任何 if/else 切语种或挑模型。如果未来发现 EN 场景 7b 也够用想省延迟，可以加 per-lang model 选择（state.target_lang 已经在 Translator 路径上）；但目前没必要
+
+**下次从哪开始**
+
+BBBoy 真实使用 14b 一段（混 EN + FR），看新延迟感觉是否可接受、FR 词典还需补啥。
+
+---
+
+## 2026-04-28 / L4 托盘 + M1 EN/FR 双语切换 一并合 / pystray Windows 必须主线程 / 下次真实使用 FR 模式一段，攒错译
+
+**做了什么**
+
+`feature/l4-tray-m1-bilingual` 一次合 L4（系统托盘静默运行）+ M1（runtime 切英/法）。两件事天然耦合：FR 切换最经济的 UI 就是托盘菜单的 radio item。
+
+- **托盘 UI**：[zhtype/tray.py](zhtype/tray.py) `pystray.Icon` + 程序化生成 64×64「中」字图标（PIL 找系统 `msyh.ttc` / `simhei.ttf` / `simsun.ttc` 任一即可，全无则 fallback bitmap）。菜单：动态状态行（`ZhType: ON/OFF · EN/FR`，默认项 → 左键单击翻转）+ 语言 radio（English / Français (Québec)）+ Quit
+- **入口分叉**：[zhtype/main.py](zhtype/main.py) 加 `--no-tray` argparse flag。tray 模式：所有引擎线程后台跑，`icon.run()` 占主线程；no-tray 模式：原 Phase 0 行为（`stop_event.wait()`）保留作调试。pystray Windows 平台**必须**主线程跑，所以 listener / hotkey / ping 全推到后台
+- **退出协调**：托盘 Quit 菜单和 Ctrl+Alt+Q 热键都走同一个 `on_quit()`，set stop_event + 调 `icon.stop()`（`icon_holder` list 做 forward ref，因为 icon 在 hotkey 注册之后才创建）
+- **启动器**：[start_zhtype.bat](start_zhtype.bat) `start "" pythonw.exe -m zhtype.main`——双击零 console，`Win+R shell:startup` 拖快捷方式 = 开机自启
+- **EN/FR 双 prompt**：[zhtype/prompts.py](zhtype/prompts.py) 启动时按 `## EN ` / `## FR ` 章节标签拆 `user_profile.md`，构建 `SYSTEM_PROMPTS["en"]` 和 `SYSTEM_PROMPTS["fr"]` 缓存（4827 / 5744 字符）。无标签的 `## Who I am` 等共享。`build_prompt(target_lang=...)` 选哪份。回头改 user_profile.md 仍然是「重启进程」生效——两份缓存，同一个 reload 模型
+- **state 加 target_lang**：[zhtype/state.py](zhtype/state.py) `AppState.target_lang` + `set_target_lang()` 加锁。Listener 每次 trigger 时读最新 lang，所以菜单切换**下一句**立即用新语言，无需重启
+- **user_profile.md 重组**：`## Translation preferences` → `## EN Translation preferences`，新增 `## FR Translation preferences`（Quebec 标准书面体 / formal-leaning / Quebec 式 anglicismes 容许）。`## Proper-noun glossary` → `## EN Proper-noun glossary`，新增 `## FR Proper-noun glossary`（Bell Centre→Centre Bell，National Bank of Canada→Banque Nationale du Canada，金刚经→Sūtra du Diamant 等）。`## Who I am` 留共享。example.md 同步加 FR 模板章节
+- **Quebec 默认**：理由 BBBoy 主场景是 UdeM + QC 机构邮件 + Larissa 双语生活，不是法国留学 / 移民。base FR rules 也注明「default: français standard d'ici」，BBBoy 想换 France 标准只改 user_profile.md FR Preferences 段
+- **测试**：13/13 pytest 全过（11 segment + 2 translator 端到端 ollama）。烟测脚本验 EN/FR section 隔离干净（`Centre Bell` 只在 FR prompt 里，`Diamond Sutra` 只在 EN prompt 里）。实打 ollama 4 例：UdeM↔Université de Montréal、Bell Centre→Centre Bell、Larissa 保留——3/4 完美
+
+**遇到问题**
+
+1. **pystray on Windows 必须主线程**——一开始想把 icon 放到后台让 main 继续 `stop_event.wait()`，结果托盘 hover 不响应（Windows GUI 消息循环要主线程）。改成 main = icon.run()，所有原本的引擎线程（listener、ping、hotkey）后台启动。结构清爽了
+
+2. **icon.stop() 跨线程**——Ctrl+Alt+Q 在 pynput hotkey 线程触发 on_quit，需要让主线程的 icon.run() 退出。pystray 的 `icon.stop()` 是设计支持跨线程的，但要注意 icon 实例创建在 on_quit 注册之后，所以用 `icon_holder: list = []` 当 forward reference，on_quit 检查 list 是否非空再 stop
+
+3. **qwen2.5:7b 在 FR 偶尔过翻译**——测 "habit tracker 也纳入这个流程" 时输出 "habitant tracker"（把 "habit" 拆成 "habitant"），FR glossary 里明明写了「preserve as-is, Quebec 混合 OK」。这是 7b 模型 capacity 限制，14b 大概率不会。短期：标点对话场景影响小，先用着；长期：撞到再考虑 FR 模式自动切 14b
+
+4. **架构上一处尴尬**——`AppState` 已经有 `enabled` + `_buffer` + 现在的 `_target_lang`，开始分类承担「app config + runtime state」混合职责。目前还能容纳，再加 2-3 项就该拆 `RuntimeConfig` vs `RuntimeState`
+
+**机制提炼**
+
+- **章节标签 (`## EN ` / `## FR `) 这个 convention** 比 "用 toml 配置每个 section 哪个语言用" 干净得多——markdown 自然层次和正文混在一起，BBBoy 编辑时所见即所得，启动时一次性 parse + filter 就缓存
+- **托盘菜单 callable label 是关键** ——`MenuItem(status_text_callable, ...)` 让标签每次菜单打开时重新读 state，所以 Ctrl+Alt+Z 在 hotkey 线程切换不需要主动 push 给 icon，下次右键就是新值。`icon.update_menu()` 只在「点了菜单想立刻看到 label 翻转」时需要
+- **forward-ref via list 是 Python 的轻量"延迟绑定"** ——`icon_holder: list = []` 然后 `icon_holder.append(icon)` 比起设全局变量 / 用 nonlocal / 包成 class 都更直接
+
+**下次从哪开始**
+
+1. **BBBoy 真实使用 FR 模式一段**——写 UdeM 邮件 + QC 机构邮件 + 双语笔记，攒错译列表，回填到 `user_profile.md` FR Glossary
+2. **`start_zhtype.bat` + 开机自启实测**——重启电脑验证启动文件夹快捷方式生效
+3. 已挂的下段候选：
+   - **D4 触发键收紧**（修 `lab.` / `main.py` / `1.0.5` 误触发）
+   - **Phase 1 espanso 跨平台**（macOS + 多 App，1-2 天，远期）
+   - **拆 `AppState` → `RuntimeConfig` + `RuntimeState`** —— 等再挂第 4 个 runtime 状态项时再做（YAGNI）
+
+---
+
 ## 2026-04-28 / C personalization + 整段抓取（Notion 友好）/ Notion 的 Ctrl+A 三段式坑 / 下次真实使用一段，决定 L4 托盘 还是 D4 触发键收紧
 
 **做了什么**

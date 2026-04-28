@@ -1,17 +1,32 @@
 from __future__ import annotations
 
 import threading
+from typing import Literal
+
+TargetLang = Literal["en", "fr"]
+_VALID_LANGS: tuple[TargetLang, ...] = ("en", "fr")
 
 
 class AppState:
-    def __init__(self) -> None:
+    def __init__(self, *, target_lang: TargetLang = "en") -> None:
         self._lock = threading.Lock()
         self._enabled = True
         self._buffer: list[str] = []
+        self._target_lang: TargetLang = target_lang
 
     @property
     def enabled(self) -> bool:
         return self._enabled
+
+    @property
+    def target_lang(self) -> TargetLang:
+        return self._target_lang
+
+    def set_target_lang(self, lang: TargetLang) -> None:
+        if lang not in _VALID_LANGS:
+            raise ValueError(f"unsupported target_lang: {lang!r}")
+        with self._lock:
+            self._target_lang = lang
 
     def toggle(self) -> bool:
         with self._lock:
