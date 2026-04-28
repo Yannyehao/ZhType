@@ -5,6 +5,35 @@
 
 ---
 
+## 2026-04-28 / 升 qwen3:14b / FR 回归测全过 / 下次真实使用一段攒新 issue
+
+**做了什么**
+
+[config.toml](config.toml) `model = "qwen2.5:7b"` → `qwen3:14b`，timeout 10s → 15s。BBBoy 看了 L4+M1 落地后那条已知 issue（7b 把 "habit tracker" 翻成 "habitant tracker"），直接定调换 14b。
+
+**14b 实测对比**（带 2s 心跳，连续 5 例）
+
+| 场景 | 7b 时 | 14b 时 | 结果 |
+|---|---|---|---|
+| FR `habit tracker 也纳入...` | "habitant tracker"（错） | `Le habit tracker est également inclus dans ce processus.` ✅ | 回归修复 |
+| FR UdeM 作业（formal） | OK | `Je vais rendre mes devoirs à l'Université de Montréal demain.` ✅ | 正式体更地道（rendre ses devoirs vs remettre） |
+| FR `Larissa 去 Bell Centre` | OK | `Larissa est allée au Centre Bell voir un concert aujourd'hui.` ✅ | OK |
+| EN `天气真好` | OK | `The weather is really nice today.` ✅ | OK |
+| EN `habit tracker 也纳入...` | OK | `habit tracker is also incorporated into this process.` ✅ | OK |
+
+**延迟代价**：425-708ms（7b 时 ~250-450ms，多 ~150-200ms）。BBBoy 主场景里都还在 < 1s 阈值，可接受。VRAM 5GB → 9GB，4090 跑 ZhType 14b + Whisper + F5-TTS 还剩 ~10GB 余量。
+
+**机制提炼**
+
+- Phase 0 bench 时「7b 4 场景追平 14b」结论是真的，但 bench 是 EN-only。M1 加 FR + 大量 user_profile 上下文（4827 EN / 5744 FR 字符）后，7b capacity 被吃满，FR glossary 偶尔失效。**Bench 数据外推到 OOD 场景要加保留**——尤其 capacity 维度的扩展（更多语种 / 更长 prompt）
+- 升级路径很短：因为 model 是 [config.toml](config.toml) 一行参数，业务代码无任何 if/else 切语种或挑模型。如果未来发现 EN 场景 7b 也够用想省延迟，可以加 per-lang model 选择（state.target_lang 已经在 Translator 路径上）；但目前没必要
+
+**下次从哪开始**
+
+BBBoy 真实使用 14b 一段（混 EN + FR），看新延迟感觉是否可接受、FR 词典还需补啥。
+
+---
+
 ## 2026-04-28 / L4 托盘 + M1 EN/FR 双语切换 一并合 / pystray Windows 必须主线程 / 下次真实使用 FR 模式一段，攒错译
 
 **做了什么**

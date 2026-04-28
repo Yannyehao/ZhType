@@ -1,9 +1,14 @@
 [ollama]
 host = "http://localhost:11434"
-# Picked from tests/bench_models.py 2026-04-27:
-# qwen2.5:7b warm 230ms, quality matches qwen3:14b on all 4 scenarios.
-model = "qwen2.5:7b"
-timeout_seconds = 10.0
+# 2026-04-28: switched from qwen2.5:7b → qwen3:14b after M1 EN/FR landed.
+# 7b was bench-equivalent to 14b on EN-only scenarios but exposed OOD
+# cracks in FR (e.g. "habit tracker" → "habitant tracker" — over-translating
+# preserved English terms despite explicit FR-glossary instruction). 14b
+# adds ~100ms warm latency (321ms vs 230ms in bench) but more headroom
+# for personalization-heavy prompts and bilingual output. VRAM 5→9GB —
+# still fits with the video-translation project's Whisper + F5-TTS.
+model = "qwen3:14b"
+timeout_seconds = 15.0
 
 [trigger]
 # Enter (\n) was removed: pressing Enter to wrap a line in the middle of
