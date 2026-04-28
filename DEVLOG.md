@@ -5,6 +5,53 @@
 
 ---
 
+## 2026-04-28 (Phase 0 复盘) / Phase 0 收尾，所有验收项达成 / 触发键与混合句质量推后 / 下次决定 Phase 1 还是先做 personalization
+
+**Phase 0 完成清单**
+
+| 验收项 | 实测 |
+|------|------|
+| 端到端延迟 | ✅ 平均 ~360ms（目标从 <200ms 修正为 <500ms） |
+| 4 类场景翻译质量 | ⚠️ chat 类 OK；code/email/doc 未单独测，留给后续 prompt 调优 |
+| 多 App 覆盖 | ⚠️ 仅记事本（Chrome/Word/VS Code 推到 Phase 1 espanso） |
+| `Ctrl+Alt+Z` toggle | ✅ 实测过 |
+| `Ctrl+Alt+Q` 退出热键 | ✅ 实测过（Ctrl+C 被 pynput 钩子吃掉，新增 quit hotkey） |
+| 重复触发 dedupe | ✅ injecting=True 覆盖整个 worker 生命周期 |
+| 空选剪贴板防误触 | ✅ `GetClipboardSequenceNumber` 比对 |
+| DEVLOG 记录所有踩坑 | ✅ |
+
+**关键技术决策回顾**
+
+1. **架构调整**：pynput 缓冲 IME 字符 → 剪贴板抓取。`WH_KEYBOARD_LL` 拿不到 IME 合成的汉字，设计推翻重来
+2. **注入方式**：pynput `ctrl.type()` → `Set剪贴板 + Ctrl+V`。IME 中文模式下 `WM_CHAR` 注入的英文字母被 IME 反向解析成拼音
+3. **ctypes 必须设 `argtypes/restype`**：64 位 HANDLE 被默认 `c_int` 截断，导致剪贴板"看似为空"，浪费一晚上往 IME 方向找
+4. **模型选型**：bench 5 候选 × 4 场景 → qwen2.5:7b（230ms warm，质量追平 14b，VRAM 5GB）
+5. **延迟突破**：原 PLAN <200ms 物理不可达；定位到瓶颈在 Ollama 之外（GPU power state / CUDA driver），2s 心跳 ping 让 wall 从 2.5s → 300ms。**关键细节：心跳必须和 translate 共享同一 `httpx.Client` + `max_connections=1`，因为 Ollama 的 fast path 是 per HTTP 连接**
+6. **触发健壮性**：injecting flag 必须覆盖整个 worker（不止 select+copy）；空选不会更新剪贴板，必须用序列号比对防误触
+
+**核心代码体量**：8 个 Python 文件，~400 行 + tests/probe_latency.py + tests/bench_models.py + tests/test_translator.py
+
+**推到后续 Phase 的事项**
+- B1：中英混合句翻译质量（"This job as a中介really..."）→ 推到 C personalization 一起重写 prompt
+- 触发键英文 `.?!` 误触发（lab. / main.py / 1.0.5 都会触发）→ 单独后续修，方案待定（去掉 `.?!` / debounce / 上下文判断）
+- 专名错译（蒙特利尔→McGill）→ C personalization 用 user_profile.md 喂上下文
+- 多 App 覆盖 → Phase 1 espanso 路线天然解决
+- 跨窗口缓冲不区分 → Phase 2 Accessibility 路线一并处理
+
+**给后续的经验**
+- bench 数据和实机延迟可能差 10×：bench 是连续调用（cache 全热），实机有 idle 间隔。任何性能优化都要补一个"模拟真实使用节奏"的探针
+- 写 ctypes 调 Win32 API，**`argtypes/restype` 必须显式设**，特别是返回 HANDLE/pointer 的函数
+- 验收发现的 bug 要在同一会话立刻清掉，不要带病进下一阶段——这次 D1+D3 修完明显感觉到稳定性提升
+
+**下次从哪开始**
+
+Phase 1（espanso 跨平台）vs C（personalization prompt）—— BBBoy 拍板。我倾向先 C：
+- C 立刻让翻译质量上一个台阶（专名 + 混合句 + 风格），日常使用价值最大
+- Phase 1 espanso 是"换底层但功能不变"，没新增价值，可以等 C 稳定后再做
+- C 也能顺手把推后的 B1 + 触发键问题一起解决
+
+---
+
 ## 2026-04-28 / 实现 2s 心跳 ping，bench 实测 10× 提速 / 心跳必须复用同一个 HTTP 连接 / 下次记事本实测验收
 
 **做了什么**

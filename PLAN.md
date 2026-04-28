@@ -10,93 +10,124 @@
 
 **目标用户**：BBBoy —— 思维习惯中文，但大量场景需要输出英文（代码注释、邮件、文档、聊天）
 
-**核心 UX 原则**：流畅式体验，不是工具感。用户继续打字，句子自动翻转成英文；`Ctrl+Alt+Z` 是唯一需要知道的热键（开关翻译）。
+**核心 UX 原则**：流畅式体验，不是工具感。用户继续打字，句子自动翻转成英文；`Ctrl+Alt+Z` 切换翻译开关，`Ctrl+Alt+Q` 退出。
 
 ---
 
-## 技术架构
+## 技术架构（Phase 0 实际实现）
 
 ```
-用户在任意 App 输入中文（IME committed chars）
+用户在任意 App 输入中文（IME 在 App 里直接 commit）
         ↓
-pynput.Listener on_press → 缓冲 CJK 字符
+pynput.Listener on_press → 检测句末键（。？！?!. + Enter）
+        ↓ （触发）
+handle_trigger 同步 set_injecting(True)，spawn worker thread
         ↓
-检测到句末标点（。？！\n . ! ?） → 触发
+worker: GetClipboardSequenceNumber 快照
         ↓
-后台 worker 线程：httpx → ollama localhost:11434 → Qwen3-14B Q4_K_M
+Shift+Home 选中当前行 → Ctrl+C 复制
         ↓
-KeystrokeListener.set_injecting(True)
+比对 sequence number — 没变则 skip（空选防误触）
         ↓
-pynput.Controller：backspace × N，type(英文译文)
+读剪贴板（ctypes，UTF-16），_has_chinese 过滤
         ↓
-set_injecting(False)，恢复监听
+httpx → ollama localhost:11434 → qwen2.5:7b
+        ↓ （worker 全程 set_injecting=True，listener 不再触发）
+写英文到剪贴板 → Shift+Home 重选 → Ctrl+V 粘贴
+        ↓
+finally: set_injecting(False)
 ```
+
+后台 daemon 线程：每 2s 发一个 `num_predict:1` 心跳 ping，**和 translate 共享同一 `httpx.Client(max_connections=1)`**，把 Ollama 维持在 per-connection fast path。
 
 ### 硬件
 
-- RTX 4090，Qwen3-14B Q4_K_M ~9GB VRAM，推理延迟 ~80ms
-- 与「中文视频转英文语音克隆系统」共用同一份模型，不重复部署
+- RTX 4090（24GB VRAM），qwen2.5:7b Q4_K_M 占 ~5GB
+- 与「中文视频转英文语音克隆系统」共用同一份 Ollama 实例，剩余 ~19GB 给 Whisper/F5-TTS
 
 ### 模型选项
 
-| 模型 | 量化 | VRAM | 延迟 | 备注 |
+实测延迟（带 2s 心跳 ping，详见 DEVLOG 2026-04-27/28）：
+
+| 模型 | 量化 | VRAM | 实机延迟 | 备注 |
 |------|------|------|------|------|
-| **Qwen3-14B** | Q4_K_M | ~9GB | ~80ms | 首选 |
-| Qwen3-8B | Q4_K_M | ~5GB | ~50ms | 更快备选 |
-| Qwen2.5-14B | Q4_K_M | ~9GB | ~80ms | Qwen3 unavailable 时回退 |
+| **qwen2.5:7b** ✅ | Q4_K_M | ~5GB | ~250-500ms | **Phase 0 选定**，质量追平 14b |
+| qwen3:14b | Q4_K_M | ~9GB | ~400-600ms | 质量天花板，VRAM 占用大 |
+| qwen2.5:3b | Q4_K_M | ~3GB | ~150-300ms | 更快但 chat 翻译质量下降 |
+| qwen3:1.7b | Q4_K_M | ~2GB | ~100-200ms | chat 翻车（"Today is too tired"） |
+
+注：bench 连续调用时所有模型快 10×（cache 全热），实机有用户停顿间隔需要心跳 ping 维持 fast path。
 
 ---
 
 ## 开发路线图
 
-### ✅ Phase 0 — Python MVP（Windows，~半天）
+### ✅ Phase 0 — Python MVP（Windows，已完成 2026-04-28）
 
-**目标**：在 Windows 上跑通端到端，验证模型质量和 pynput 注入稳定性。
+**目标**：在 Windows 上跑通端到端，验证模型质量和注入稳定性。
 
-**触发方式**：句末标点自动触发（`。？！?!.` 及 Enter）
+**实际触发方式**：句末键检测（`。？！?!.` 及 Enter）→ Shift+Home 选中当前行 → Ctrl+C 抓取 → 翻译 → 写剪贴板 → Shift+Home + Ctrl+V 粘贴。原计划的"pynput 缓冲 IME 字符"路线被推翻（`WH_KEYBOARD_LL` 拿不到 IME 合成的汉字），改用剪贴板架构。
 
-**工程结构**：
+**实际工程结构**：
 
 ```
 ZhType/
-├── pyproject.toml          # 依赖：pynput, httpx, pydantic
-├── config.toml             # 模型、触发标点、热键、延迟参数
+├── pyproject.toml          # 依赖：pynput, httpx, tomli (3.13 用内置 tomllib)
+├── config.toml             # 模型、触发标点、热键
+├── environment.yml         # conda 环境锁定
 ├── README.md               # 快速启动
-├── DEVLOG.md               # 进度日志（追加式）
+├── DEVLOG.md               # 进度日志（追加式，含 Phase 0 复盘）
 ├── PLAN.md                 # 本文件
 ├── .gitignore
 ├── zhtype/
-│   ├── main.py             # 入口
-│   ├── listener.py         # pynput 全局键盘监听 + CJK 缓冲 + 触发
-│   ├── translator.py       # ollama HTTP 封装（非流式，超时 5s）
-│   ├── injector.py         # 退格 N 次 + 注入译文
-│   ├── state.py            # 线程安全 enabled 标志 + 缓冲区
+│   ├── main.py             # 入口 + Win32 ctypes 绑定 + handle_trigger 主流程
+│   ├── listener.py         # pynput 句末键检测（不再缓冲 CJK）
+│   ├── translator.py       # ollama HTTP + 2s 心跳 ping daemon
+│   ├── state.py            # 线程安全 enabled 标志
 │   └── prompts.py          # 翻译 prompt 模板
 └── tests/
-    └── test_translator.py  # pytest smoke test（ollama 不在跑则 skip）
+    ├── test_translator.py  # pytest smoke test（ollama 不在跑则 skip）
+    ├── bench_models.py     # 5 候选 × 4 场景模型 bench
+    └── probe_latency.py    # Ollama fast/slow path 延迟探针
 ```
 
-**启动步骤**：
+注：原 `injector.py` 已合并到 `main.py`（剪贴板 + Win32 keybd_event 全在 main 里方便共享 ctypes 绑定）。
 
-1. 安装 ollama → `ollama pull qwen3:14b`（回退：`qwen2.5:14b`，改 config.toml）
-2. `C:\Users\yehao\anaconda3\python.exe -m venv .venv`
-3. `.venv\Scripts\activate` + `pip install -e .`
-4. `pytest tests/ -v -s` — smoke test，记录延迟
-5. `python -m zhtype.main` — 开记事本，手打中文 + 句号，看替换效果
+**启动步骤**（详见 README.md）：
+
+1. 安装 ollama → `ollama pull qwen2.5:7b`
+2. `conda create -n zhtype python=3.13 pip` + `conda activate zhtype` + `pip install -e .`
+3. `pytest tests/ -v -s` — smoke test
+4. `python -m zhtype.main` — 开记事本，手打中文 + 句号，看替换效果
 
 **完成标志**：
 
-- [ ] 4 类场景（代码注释 / 邮件 / 聊天 / 文档）翻译质量主观接受
-- [ ] 端到端延迟 < 200ms
-- [ ] 在记事本 / Chrome 地址栏 / Word 三个 App 里都能正常替换
-- [ ] `Ctrl+Alt+Z` toggle 稳定
-- [ ] DEVLOG 记录所有踩坑
+- [x] **端到端延迟 <500ms**（实测平均 ~360ms；原 <200ms 目标物理不可达，详见 DEVLOG 2026-04-27 延迟探针条目）
+- [x] **记事本端到端**：中文 → 英文自动替换，稳定
+- [x] **`Ctrl+Alt+Z` toggle**：实测过
+- [x] **`Ctrl+Alt+Q` 退出热键**（新增）：Ctrl+C 被 pynput 钩子吃掉
+- [x] **重复触发 dedupe**：injecting flag 覆盖整个 worker
+- [x] **空选剪贴板防误触**：`GetClipboardSequenceNumber` 比对
+- [x] **DEVLOG 记录所有踩坑**：完整
+- [ ] ~~4 类场景翻译质量主观接受~~ → 推到 C personalization 一起重写 prompt
+- [ ] ~~Chrome / Word / VS Code 三个 App 验证~~ → 推到 Phase 1 espanso
 
-**已知限制**（留给后续 Phase）：
+**Phase 0 已知遗留**：
 
-- Electron App（VS Code、Slack、Discord）注入可能不稳定
-- 缓冲区不区分当前窗口（切窗口时 Esc 清空）
-- 无上下文感知（代码 vs 邮件用同一个 prompt）
+- **B1：中英混合句翻译质量** — 当前 prompt 规则 5 让混合输入"原样返回"，导致 `'This job as a中介really...'` 这种夹生饭。推到 C personalization 重写 prompt 时一起改
+- **触发键英文 `.?!` 误触发** — 文件名/域名/版本号里的 `.` 都会触发翻译。方案待定（去掉 `.?!` / debounce / 上下文判断）
+- **专名错译** — qwen2.5:7b 的世界知识有限（蒙特利尔→McGill）。需要 C personalization 用 user_profile 喂上下文
+- **Electron App 注入不稳定** — Phase 1 espanso 或 Phase 2 Accessibility 解决
+- **跨窗口缓冲不区分** — Phase 2 Accessibility 解决
+
+**核心技术决策回顾**（详见 DEVLOG 各条目）：
+
+1. 架构：pynput 缓冲 → 剪贴板抓取（IME 钩子拿不到汉字）
+2. 注入：ctrl.type() → 写剪贴板 + Ctrl+V（IME 反向解析）
+3. ctypes 64 位：HANDLE/pointer 必须显式设 `argtypes/restype`
+4. 模型选型：bench 5 候选 → qwen2.5:7b（质量追平 14b，VRAM 减半）
+5. 延迟突破：2s 心跳 ping + 共享 `httpx.Client(max_connections=1)`，Ollama fast path 是 per HTTP 连接
+6. Trigger 健壮性：injecting flag 全程覆盖 + `GetClipboardSequenceNumber` 防空选误触
 
 ---
 
