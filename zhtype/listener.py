@@ -28,6 +28,7 @@ class KeystrokeListener:
         self._state = state
         # pynput only sees raw keystrokes; keep only ASCII trigger chars + enter
         self._endings = set(sentence_endings) & set("。？！?!.\n,，")
+        self._trigger_on_enter = "\n" in self._endings
         self._on_trigger = on_trigger
         self._injecting = threading.Event()
         self._listener: keyboard.Listener | None = None
@@ -45,7 +46,8 @@ class KeystrokeListener:
             return
 
         if key == keyboard.Key.enter:
-            self._on_trigger()
+            if self._trigger_on_enter:
+                self._on_trigger()
             return
 
         ch: str | None = getattr(key, "char", None)
