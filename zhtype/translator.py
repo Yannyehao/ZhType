@@ -46,15 +46,23 @@ class Translator:
         )
         self._ping_thread.start()
 
-    def translate(self, chinese: str) -> TranslateResult:
-        prompt = build_prompt(chinese)
+    def translate(
+        self,
+        chinese: str,
+        *,
+        prefix_context: str | None = None,
+    ) -> TranslateResult:
+        prompt = build_prompt(chinese, prefix_context=prefix_context)
+        # num_predict scales with input length so long paragraphs aren't cut off.
+        # Roughly: English needs ~1 token per Chinese char + slack.
+        num_predict = max(256, len(chinese) * 2 + 64)
         body = {
             "model": self._model,
             "prompt": prompt,
             "stream": False,
             "think": False,
             "keep_alive": "30m",
-            "options": {"temperature": 0.2, "num_predict": 256},
+            "options": {"temperature": 0.2, "num_predict": num_predict},
         }
         t0 = time.perf_counter()
         try:
