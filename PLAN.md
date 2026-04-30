@@ -231,7 +231,7 @@ ZhType/
 ## 开发环境
 
 - **OS**：Windows 11 Pro（主），macOS（Phase 1 加入）
-- **Python**：`C:\Users\yehao\anaconda3\python.exe`（Anaconda 3.13.9）
-  - `python` 不在 PATH，是 Microsoft Store stub（exit 49）
+- **Python**：Anaconda Python 3.13+（用全路径调用，例如 `C:\Users\<you>\anaconda3\python.exe`）
+  - 注意：Windows 默认 `python` 可能是 Microsoft Store stub（exit 49），不可用
 - **模型推理**：ollama `localhost:11434`
 - **GPU**：RTX 4090（24GB VRAM）

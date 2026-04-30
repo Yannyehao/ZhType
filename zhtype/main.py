@@ -347,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
                 # escalates the selection to the full block boundary, which
                 # Notion treats as "append a new block" instead of "replace
                 # text", leaving the original Chinese in place and dropping
-                # the translation below it (BBBoy reported 2026-04-28).
+                # the translation below it.
                 time.sleep(0.05)
                 _paste()
             finally:

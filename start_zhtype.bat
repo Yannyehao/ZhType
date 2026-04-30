@@ -5,7 +5,9 @@ rem no console window. Logs go nowhere by default — to debug, run
 rem `python -m zhtype.main --no-tray` from a regular shell instead.
 
 setlocal
-set "ZHTYPE_PYTHONW=C:\Users\yehao\anaconda3\envs\zhtype\pythonw.exe"
+rem Default points at a per-user Anaconda env named "zhtype". If your env
+rem lives elsewhere, edit this line to point at your conda env's pythonw.exe.
+set "ZHTYPE_PYTHONW=%USERPROFILE%\anaconda3\envs\zhtype\pythonw.exe"
 
 if not exist "%ZHTYPE_PYTHONW%" (
     echo [ZhType] pythonw.exe not found at %ZHTYPE_PYTHONW%.

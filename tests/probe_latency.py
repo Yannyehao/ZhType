@@ -21,7 +21,7 @@ Conditions:
   C: 30s sleep between /api/chat calls,
      messages history preserved on client side  (does chat endpoint help?)
 
-Run:  C:\\Users\\yehao\\anaconda3\\python.exe -m tests.probe_latency
+Run:  python -m tests.probe_latency
 """
 
 from __future__ import annotations

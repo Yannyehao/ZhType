@@ -18,7 +18,7 @@ def test_blank_line_separates_prior_english_paragraph():
 
 
 def test_leading_english_word_stays_with_chinese_when_no_paragraph_break():
-    """BBBoy's habit-tracker case: 'habit tracker也纳入...'
+    """Mixed-segment case: 'habit tracker也纳入...'
     Without this behavior, the split orphans 'habit tracker' as prefix and
     rejoining yields 'habit trackerAlso include...' with no space.
     """

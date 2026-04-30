@@ -1,7 +1,7 @@
 # ZhType 开发日志
 
 > 追加式日志，最新在最上方。格式固定：`## YYYY-MM-DD / 做了什么 / 遇到问题 / 下次从哪开始`
-> 完整规划在 [Notion 主页](https://www.notion.so/yehaoyan/ZhType-34c69ddcefcd80b3b647f91a39eb511a)
+> 完整规划见 [PLAN.md](PLAN.md)。
 
 ---
 
@@ -17,7 +17,7 @@
 |---|---|---|---|
 | FR `habit tracker 也纳入...` | "habitant tracker"（错） | `Le habit tracker est également inclus dans ce processus.` ✅ | 回归修复 |
 | FR UdeM 作业（formal） | OK | `Je vais rendre mes devoirs à l'Université de Montréal demain.` ✅ | 正式体更地道（rendre ses devoirs vs remettre） |
-| FR `Larissa 去 Bell Centre` | OK | `Larissa est allée au Centre Bell voir un concert aujourd'hui.` ✅ | OK |
+| FR `Marie 去 Bell Centre` | OK | `Marie est allée au Centre Bell voir un concert aujourd'hui.` ✅ | 人名保留 |
 | EN `天气真好` | OK | `The weather is really nice today.` ✅ | OK |
 | EN `habit tracker 也纳入...` | OK | `habit tracker is also incorporated into this process.` ✅ | OK |
 
@@ -46,9 +46,9 @@ BBBoy 真实使用 14b 一段（混 EN + FR），看新延迟感觉是否可接�
 - **启动器**：[start_zhtype.bat](start_zhtype.bat) `start "" pythonw.exe -m zhtype.main`——双击零 console，`Win+R shell:startup` 拖快捷方式 = 开机自启
 - **EN/FR 双 prompt**：[zhtype/prompts.py](zhtype/prompts.py) 启动时按 `## EN ` / `## FR ` 章节标签拆 `user_profile.md`，构建 `SYSTEM_PROMPTS["en"]` 和 `SYSTEM_PROMPTS["fr"]` 缓存（4827 / 5744 字符）。无标签的 `## Who I am` 等共享。`build_prompt(target_lang=...)` 选哪份。回头改 user_profile.md 仍然是「重启进程」生效——两份缓存，同一个 reload 模型
 - **state 加 target_lang**：[zhtype/state.py](zhtype/state.py) `AppState.target_lang` + `set_target_lang()` 加锁。Listener 每次 trigger 时读最新 lang，所以菜单切换**下一句**立即用新语言，无需重启
-- **user_profile.md 重组**：`## Translation preferences` → `## EN Translation preferences`，新增 `## FR Translation preferences`（Quebec 标准书面体 / formal-leaning / Quebec 式 anglicismes 容许）。`## Proper-noun glossary` → `## EN Proper-noun glossary`，新增 `## FR Proper-noun glossary`（Bell Centre→Centre Bell，National Bank of Canada→Banque Nationale du Canada，金刚经→Sūtra du Diamant 等）。`## Who I am` 留共享。example.md 同步加 FR 模板章节
-- **Quebec 默认**：理由 BBBoy 主场景是 UdeM + QC 机构邮件 + Larissa 双语生活，不是法国留学 / 移民。base FR rules 也注明「default: français standard d'ici」，BBBoy 想换 France 标准只改 user_profile.md FR Preferences 段
-- **测试**：13/13 pytest 全过（11 segment + 2 translator 端到端 ollama）。烟测脚本验 EN/FR section 隔离干净（`Centre Bell` 只在 FR prompt 里，`Diamond Sutra` 只在 EN prompt 里）。实打 ollama 4 例：UdeM↔Université de Montréal、Bell Centre→Centre Bell、Larissa 保留——3/4 完美
+- **user_profile.md 重组**：`## Translation preferences` → `## EN Translation preferences`，新增 `## FR Translation preferences`（Quebec 标准书面体 / formal-leaning / Quebec 式 anglicismes 容许）。`## Proper-noun glossary` → `## EN Proper-noun glossary`，新增 `## FR Proper-noun glossary`（Bell Centre→Centre Bell，National Bank of Canada→Banque Nationale du Canada，机构地名 / 中文专名 等）。`## Who I am` 留共享。example.md 同步加 FR 模板章节
+- **Quebec 默认**：理由 BBBoy 主场景是 UdeM + QC 机构邮件 + 本地双语生活，不是法国留学 / 移民。base FR rules 也注明「default: français standard d'ici」，BBBoy 想换 France 标准只改 user_profile.md FR Preferences 段
+- **测试**：13/13 pytest 全过（11 segment + 2 translator 端到端 ollama）。烟测脚本验 EN/FR section 隔离干净（FR 词典词条只在 FR prompt 里，EN 词典词条只在 EN prompt 里）。实打 ollama 4 例：UdeM↔Université de Montréal、Bell Centre→Centre Bell、人名保留——3/4 完美
 
 **遇到问题**
 
@@ -85,7 +85,7 @@ BBBoy 真实使用 14b 一段（混 EN + FR），看新延迟感觉是否可接�
 
 - **抓取范围**：[zhtype/main.py](zhtype/main.py) `_select_line` (Shift+Home) → `_select_all` (Ctrl+A)。Notepad 抓全文，Notion 抓 block 内文字（自动跳过 title/properties），Claude prompt textarea 抓整框
 - **段切分**：新增 `_split_last_chinese_run(text) -> (prefix, segment, suffix)`。从尾向前找最后一段连续中文，short embedded 英文专名（< 20 字符）留在 segment 内，blank line / ≥ 20 字符英文段为段边界
-- **用户画像**：[user_profile.md](user_profile.md)（gitignore）+ [user_profile.example.md](user_profile.example.md) 模板。BBBoy 真实 work + personal context + 翻译偏好（中性日常自然，长度匹配，美式拼写，中英混合也翻）+ 词典（Mila/UdeM/BNC/Bell Centre/Larissa/叶页/金刚经/紫微斗数/老师拼音 等 15+ 条专名）
+- **用户画像**：[user_profile.md](user_profile.md)（gitignore）+ [user_profile.example.md](user_profile.example.md) 模板。BBBoy 真实 work + personal context + 翻译偏好（中性日常自然，长度匹配，美式拼写，中英混合也翻）+ 词典（机构 / 地名 / 人名 / 中文专名 共 15+ 条）
 - **prompt 改造**：[prompts.py](zhtype/prompts.py) 启动时一次性读 profile 拼进 SYSTEM_PROMPT（一次 4730 字符），`build_prompt(*, prefix_context=...)` 把抓到的前文作为"document context"喂给 LLM，纯做术语 / 风格参考；前文绝对不经 LLM，由代码层 `final = prefix + LLM(segment) + suffix` 拼回——LLM 不可能改写已成稿英文
 - **suffix 保护**：cursor 之后的内容（中间编辑场景）作为 suffix 原样粘回，不会丢字
 - **trailing 标点规则**：`. , ; : ? !` 和中文 `。 ， ； ： ？ ！` 紧贴最后中文字的，被拉回 segment 让 LLM 转换 `。→.`
@@ -339,7 +339,7 @@ Phase 1（espanso 跨平台）vs C（personalization prompt）—— BBBoy 拍�
 - 创建项目专用 Conda 环境 `zhtype`（Python 3.13 + pip）
 - 在该环境内执行 `pip install -e .`，项目和依赖可正常安装
 - README 启动步骤同步为 Conda 方案
-- 确认 Ollama 安装路径：`C:\Users\yehao\AppData\Local\Programs\Ollama\ollama.exe`
+- 确认 Ollama 安装路径（Windows 默认）：`C:\Users\<you>\AppData\Local\Programs\Ollama\ollama.exe`
 
 **遇到问题**
 - 之前 README 里的 venv 步骤与当前需求不一致；已切换到 Conda 环境
@@ -359,7 +359,7 @@ Phase 1（espanso 跨平台）vs C（personalization prompt）—— BBBoy 拍�
 - 触发体验定为流畅式（句末标点自动触发，`Ctrl+Alt+Z` toggle）
 
 **遇到问题**
-- `python` 不在 PATH（Microsoft Store stub，exit 49）；统一用 `C:\Users\yehao\anaconda3\python.exe` 全路径
+- `python` 不在 PATH（Microsoft Store stub，exit 49）；统一用 Anaconda 全路径调用（如 `C:\Users\<you>\anaconda3\python.exe`）
 
 **下次从哪开始**
 - 装 ollama for Windows，pull `qwen3:14b`
